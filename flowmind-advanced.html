@@ -1,0 +1,1824 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FlowMind Pro — XML Flow Visualizer</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+/* ─── Design Tokens ─────────────────────────────────────────── */
+:root {
+  --bg:       #04070f;
+  --bg1:      #070d1a;
+  --bg2:      #0c1524;
+  --bg3:      #111e31;
+  --border:   rgba(99,179,237,0.08);
+  --border2:  rgba(99,179,237,0.18);
+  --accent:   #38bdf8;
+  --accent2:  #0ea5e9;
+  --glow:     rgba(56,189,248,0.25);
+  --green:    #34d399;
+  --amber:    #fbbf24;
+  --red:      #f87171;
+  --purple:   #a78bfa;
+  --text:     #e2e8f0;
+  --text2:    #94a3b8;
+  --text3:    #475569;
+  --mono:     'JetBrains Mono', monospace;
+  --display:  'Syne', sans-serif;
+  --radius:   10px;
+  --sidebar:  280px;
+  --panel:    300px;
+}
+
+/* ─── Reset & Base ─────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { height: 100%; overflow: hidden; }
+
+body {
+  font-family: var(--display);
+  background: var(--bg);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─── Scanline overlay ──────────────────────────────────────── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0,0,0,0.03) 2px,
+    rgba(0,0,0,0.03) 4px
+  );
+  pointer-events: none;
+  z-index: 9999;
+}
+
+/* ─── Topbar ────────────────────────────────────────────────── */
+.topbar {
+  height: 52px;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  gap: 16px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 100;
+}
+
+.topbar-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.logo-hex {
+  width: 32px;
+  height: 32px;
+  background: linear-gradient(135deg, var(--accent), var(--purple));
+  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.logo-text {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  background: linear-gradient(90deg, var(--accent), var(--purple));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.logo-badge {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 500;
+  color: var(--accent);
+  background: rgba(56,189,248,0.1);
+  border: 1px solid rgba(56,189,248,0.25);
+  border-radius: 4px;
+  padding: 2px 6px;
+  letter-spacing: 0.08em;
+}
+
+.topbar-divider { width: 1px; height: 24px; background: var(--border2); margin: 0 4px; }
+
+.topbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+/* ─── Status pills ──────────────────────────────────────────── */
+.status-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 20px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid;
+  cursor: default;
+  transition: all 0.2s;
+}
+
+.status-pill.idle   { color: var(--text3); border-color: var(--border2); background: transparent; }
+.status-pill.ready  { color: var(--green); border-color: rgba(52,211,153,0.3); background: rgba(52,211,153,0.05); }
+.status-pill.busy   { color: var(--amber); border-color: rgba(251,191,36,0.3); background: rgba(251,191,36,0.05); }
+.status-pill.error  { color: var(--red);   border-color: rgba(248,113,113,0.3); background: rgba(248,113,113,0.05); }
+
+.status-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.status-pill.ready .status-dot { animation: pulse-dot 2s infinite; }
+@keyframes pulse-dot { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.5;transform:scale(0.7)} }
+
+/* ─── Layout ────────────────────────────────────────────────── */
+.workspace {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* ─── Sidebar (History + Controls) ─────────────────────────── */
+.sidebar {
+  width: var(--sidebar);
+  background: var(--bg1);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.sidebar-section {
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-header {
+  padding: 14px 16px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sidebar-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text3);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.sidebar-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--accent);
+  background: rgba(56,189,248,0.1);
+  border-radius: 10px;
+  padding: 1px 7px;
+}
+
+/* ─── Upload zone ───────────────────────────────────────────── */
+.upload-zone {
+  margin: 12px;
+  border: 1.5px dashed var(--border2);
+  border-radius: var(--radius);
+  padding: 20px 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.25s;
+  position: relative;
+  background: var(--bg2);
+}
+
+.upload-zone:hover, .upload-zone.drag-over {
+  border-color: var(--accent);
+  background: rgba(56,189,248,0.05);
+  box-shadow: 0 0 20px rgba(56,189,248,0.1);
+}
+
+.upload-zone input[type=file] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+
+.upload-icon { font-size: 24px; margin-bottom: 8px; }
+.upload-label { font-size: 12px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.upload-sub { font-family: var(--mono); font-size: 10px; color: var(--text3); }
+
+/* ─── Btn primary ───────────────────────────────────────────── */
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent2), var(--accent));
+  color: #04070f;
+  border-color: var(--accent);
+  box-shadow: 0 0 20px rgba(56,189,248,0.2);
+}
+.btn-primary:hover { box-shadow: 0 0 30px rgba(56,189,248,0.4); transform: translateY(-1px); }
+.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
+
+.btn-ghost {
+  background: transparent;
+  color: var(--text2);
+  border-color: var(--border2);
+}
+.btn-ghost:hover { background: var(--bg3); color: var(--text); border-color: var(--accent); }
+
+.btn-danger {
+  background: transparent;
+  color: var(--red);
+  border-color: rgba(248,113,113,0.3);
+}
+.btn-danger:hover { background: rgba(248,113,113,0.08); }
+
+.btn-sm { padding: 5px 10px; font-size: 11px; border-radius: 7px; }
+
+.btn-group { display: flex; gap: 6px; padding: 0 12px 12px; }
+
+/* ─── Performance Level ─────────────────────────────────────── */
+.perf-section {
+  padding: 12px 14px;
+}
+
+.perf-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.perf-levels {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.perf-level {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: all 0.2s;
+  background: var(--bg2);
+}
+
+.perf-level:hover { border-color: var(--border2); background: var(--bg3); }
+
+.perf-level.active {
+  border-color: var(--accent);
+  background: rgba(56,189,248,0.07);
+  box-shadow: 0 0 12px rgba(56,189,248,0.1);
+}
+
+.perf-radio {
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--border2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.2s;
+}
+
+.perf-level.active .perf-radio {
+  border-color: var(--accent);
+}
+
+.perf-level.active .perf-radio::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.perf-info { flex: 1; }
+.perf-name { font-size: 12px; font-weight: 600; color: var(--text); }
+.perf-desc { font-family: var(--mono); font-size: 9px; color: var(--text3); margin-top: 1px; }
+
+.perf-chip {
+  font-family: var(--mono);
+  font-size: 9px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+
+/* ─── History list ─────────────────────────────────────────── */
+.history-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 10px 10px;
+}
+
+.history-empty {
+  text-align: center;
+  padding: 30px 16px;
+  color: var(--text3);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.history-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  margin-bottom: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  background: var(--bg2);
+  position: relative;
+  overflow: hidden;
+}
+
+.history-item::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.history-item:hover { border-color: var(--border2); background: var(--bg3); }
+.history-item:hover::before { opacity: 1; }
+.history-item.active { border-color: var(--accent); background: rgba(56,189,248,0.05); }
+.history-item.active::before { opacity: 1; }
+
+.history-thumb {
+  width: 36px; height: 36px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 16px;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+}
+
+.history-meta { flex: 1; min-width: 0; }
+.history-name { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-stats { font-family: var(--mono); font-size: 10px; color: var(--text3); margin-top: 3px; }
+.history-time { font-family: var(--mono); font-size: 9px; color: var(--text3); margin-top: 2px; }
+
+.history-del {
+  opacity: 0;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--red);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.history-item:hover .history-del { opacity: 1; }
+.history-del:hover { background: rgba(248,113,113,0.1); border-color: rgba(248,113,113,0.3); }
+
+/* ─── Main canvas area ──────────────────────────────────────── */
+.canvas-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ─── Canvas toolbar ────────────────────────────────────────── */
+.canvas-toolbar {
+  height: 48px;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.toolbar-sep { width: 1px; height: 20px; background: var(--border2); margin: 0 4px; }
+
+.zoom-display {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+  min-width: 46px;
+  text-align: center;
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+
+.direction-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border2);
+  background: var(--bg2);
+  color: var(--text2);
+  font-family: var(--mono);
+  font-size: 10px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.direction-btn:hover, .direction-btn.active { background: var(--bg3); color: var(--accent); border-color: var(--accent); }
+
+/* ─── Viewer ────────────────────────────────────────────────── */
+#viewer {
+  flex: 1;
+  overflow: auto;
+  background: var(--bg);
+  position: relative;
+  cursor: grab;
+}
+
+#viewer:active { cursor: grabbing; }
+
+/* Dot grid */
+#viewer::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: radial-gradient(circle, rgba(56,189,248,0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+#graph {
+  display: inline-block;
+  transform-origin: top left;
+  padding: 40px;
+  position: relative;
+  z-index: 1;
+  transition: transform 0.05s linear;
+}
+
+.mermaid svg { max-width: none !important; }
+
+/* ─── Empty state ───────────────────────────────────────────── */
+.empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.empty-icon-wrap {
+  width: 80px; height: 80px;
+  border: 1.5px solid var(--border2);
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32px;
+  background: var(--bg1);
+  animation: float 3s ease-in-out infinite;
+}
+
+@keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-8px)} }
+
+.empty-title { font-size: 18px; font-weight: 700; color: var(--text2); }
+.empty-sub { font-family: var(--mono); font-size: 12px; color: var(--text3); text-align: center; max-width: 280px; line-height: 1.7; }
+
+/* ─── Right Panel (Metrics) ────────────────────────────────── */
+.metrics-panel {
+  width: var(--panel);
+  background: var(--bg1);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow-y: auto;
+}
+
+.metrics-panel.collapsed { width: 0; overflow: hidden; }
+
+.panel-section {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-section-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text3);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-bottom: 12px;
+}
+
+/* ─── Metric cards ─────────────────────────────────────────── */
+.metric-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.metric-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  transition: border-color 0.2s;
+}
+
+.metric-card:hover { border-color: var(--border2); }
+
+.metric-label {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--text3);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.metric-val {
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1;
+}
+
+.metric-sub {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--text3);
+  margin-top: 3px;
+}
+
+.metric-card.accent-green { border-color: rgba(52,211,153,0.25); }
+.metric-card.accent-green .metric-val { color: var(--green); }
+.metric-card.accent-blue { border-color: rgba(56,189,248,0.25); }
+.metric-card.accent-blue .metric-val { color: var(--accent); }
+.metric-card.accent-amber { border-color: rgba(251,191,36,0.25); }
+.metric-card.accent-amber .metric-val { color: var(--amber); }
+.metric-card.accent-purple { border-color: rgba(167,139,250,0.25); }
+.metric-card.accent-purple .metric-val { color: var(--purple); }
+
+/* ─── Performance meter ─────────────────────────────────────── */
+.perf-meter {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: 8px;
+}
+
+.perf-meter-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.perf-meter-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text2);
+}
+
+.perf-meter-val {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.progress-track {
+  height: 5px;
+  background: var(--bg3);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.8s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ─── Log console ───────────────────────────────────────────── */
+.console-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  min-height: 0;
+}
+
+.console-output {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  overflow-y: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.7;
+  min-height: 120px;
+}
+
+.log-line { display: flex; gap: 8px; }
+.log-time { color: var(--text3); flex-shrink: 0; }
+.log-msg { color: var(--green); }
+.log-msg.warn { color: var(--amber); }
+.log-msg.error { color: var(--red); }
+.log-msg.info { color: var(--accent); }
+
+/* ─── Node type legend ──────────────────────────────────────── */
+.legend { display: flex; flex-direction: column; gap: 5px; }
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text2);
+}
+
+.legend-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* ─── Loader overlay ────────────────────────────────────────── */
+#loader {
+  position: fixed;
+  inset: 0;
+  background: rgba(4,7,15,0.85);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  backdrop-filter: blur(4px);
+}
+
+#loader.visible { display: flex; }
+
+.loader-card {
+  background: var(--bg1);
+  border: 1px solid var(--border2);
+  border-radius: 16px;
+  padding: 32px 40px;
+  text-align: center;
+  box-shadow: 0 0 60px rgba(56,189,248,0.15);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-width: 280px;
+}
+
+.loader-ring {
+  width: 52px; height: 52px;
+  border: 3px solid var(--border2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.loader-title { font-size: 16px; font-weight: 700; color: var(--text); }
+.loader-sub { font-family: var(--mono); font-size: 11px; color: var(--text3); }
+
+.loader-progress {
+  width: 100%;
+  height: 4px;
+  background: var(--bg3);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.loader-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent2), var(--accent));
+  border-radius: 2px;
+  animation: loading-bar 1.5s ease-in-out infinite;
+}
+
+@keyframes loading-bar {
+  0% { width: 0%; margin-left: 0; }
+  50% { width: 60%; margin-left: 20%; }
+  100% { width: 0%; margin-left: 100%; }
+}
+
+/* ─── Toast ─────────────────────────────────────────────────── */
+#toast-container {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--bg1);
+  border: 1px solid var(--border2);
+  border-radius: 10px;
+  font-size: 13px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+  animation: toast-in 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  min-width: 220px;
+}
+
+.toast.success { border-left: 3px solid var(--green); }
+.toast.error   { border-left: 3px solid var(--red); }
+.toast.info    { border-left: 3px solid var(--accent); }
+
+@keyframes toast-in { from { opacity:0; transform: translateX(20px); } to { opacity:1; transform: translateX(0); } }
+@keyframes toast-out { to { opacity:0; transform: translateX(20px); } }
+
+/* ─── Scrollbar ─────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text3); }
+
+/* ─── Panel toggle btn ──────────────────────────────────────── */
+.panel-toggle {
+  position: absolute;
+  right: var(--panel);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 40px;
+  background: var(--bg1);
+  border: 1px solid var(--border2);
+  border-right: none;
+  border-radius: 6px 0 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text3);
+  font-size: 10px;
+  transition: all 0.2s;
+  z-index: 10;
+}
+
+.panel-toggle:hover { color: var(--accent); background: var(--bg2); }
+
+/* ─── Export btn special ────────────────────────────────────── */
+.export-menu {
+  position: relative;
+}
+
+.export-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  background: var(--bg1);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius);
+  overflow: hidden;
+  z-index: 200;
+  min-width: 160px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+  display: none;
+}
+
+.export-dropdown.open { display: block; }
+
+.export-option {
+  padding: 10px 14px;
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background 0.15s;
+  color: var(--text2);
+}
+
+.export-option:hover { background: var(--bg3); color: var(--text); }
+.export-option span { font-size: 14px; }
+</style>
+</head>
+<body>
+
+<!-- ─── Loader ────────────────────────────────────────────── -->
+<div id="loader">
+  <div class="loader-card">
+    <div class="loader-ring"></div>
+    <div class="loader-title">Processing XML</div>
+    <div class="loader-sub" id="loader-msg">Parsing node structure…</div>
+    <div class="loader-progress"><div class="loader-progress-fill"></div></div>
+  </div>
+</div>
+
+<!-- ─── Toast ─────────────────────────────────────────────── -->
+<div id="toast-container"></div>
+
+<!-- ─── Topbar ────────────────────────────────────────────── -->
+<div class="topbar">
+  <div class="topbar-logo">
+    <div class="logo-hex">⬡</div>
+    <span class="logo-text">FlowMind</span>
+    <span class="logo-badge">PRO</span>
+  </div>
+  <div class="topbar-divider"></div>
+  <div id="top-status" class="status-pill idle">
+    <div class="status-dot"></div>
+    <span id="status-txt">Idle</span>
+  </div>
+  <div class="topbar-actions">
+    <div class="export-menu" id="export-menu">
+      <button class="btn btn-ghost btn-sm" onclick="toggleExport(event)">⬇ Export ▾</button>
+      <div class="export-dropdown" id="export-dropdown">
+        <div class="export-option" onclick="exportSVG()"><span>🖼</span> Export SVG</div>
+        <div class="export-option" onclick="exportMermaid()"><span>📄</span> Export Mermaid</div>
+        <div class="export-option" onclick="exportPNG()"><span>🖼</span> Export PNG</div>
+      </div>
+    </div>
+    <button class="btn btn-ghost btn-sm" onclick="togglePanel()">⊞ Metrics</button>
+    <button class="btn btn-ghost btn-sm" onclick="clearHistory()">🗑 Clear All</button>
+  </div>
+</div>
+
+<!-- ─── Workspace ─────────────────────────────────────────── -->
+<div class="workspace">
+
+  <!-- Sidebar -->
+  <div class="sidebar">
+
+    <!-- Upload -->
+    <div class="sidebar-section">
+      <div class="sidebar-header">
+        <span class="sidebar-title">Import</span>
+      </div>
+      <div class="upload-zone" id="uploadZone">
+        <input type="file" id="fileInput" accept=".xml" onchange="handleFileSelect(event)">
+        <div class="upload-icon">📂</div>
+        <div class="upload-label">Drop XML file here</div>
+        <div class="upload-sub">or click to browse</div>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" style="flex:1" id="convertBtn" onclick="processFile()" disabled>
+          <span>⚡</span> Convert
+        </button>
+        <button class="btn btn-ghost btn-sm" id="reloadBtn" onclick="reloadLast()" disabled>↺</button>
+      </div>
+    </div>
+
+    <!-- Performance Level -->
+    <div class="sidebar-section">
+      <div class="sidebar-header">
+        <span class="sidebar-title">Performance Level</span>
+      </div>
+      <div class="perf-section">
+        <div class="perf-levels" id="perfLevels">
+          <div class="perf-level active" data-level="balanced" onclick="selectPerf(this)">
+            <div class="perf-radio"></div>
+            <div class="perf-info">
+              <div class="perf-name">Balanced</div>
+              <div class="perf-desc">Up to 400 edges</div>
+            </div>
+            <span class="perf-chip" style="background:rgba(56,189,248,0.1);color:var(--accent);border:1px solid rgba(56,189,248,0.2)">≤400</span>
+          </div>
+          <div class="perf-level" data-level="performance" onclick="selectPerf(this)">
+            <div class="perf-radio"></div>
+            <div class="perf-info">
+              <div class="perf-name">Performance</div>
+              <div class="perf-desc">Up to 800 edges</div>
+            </div>
+            <span class="perf-chip" style="background:rgba(52,211,153,0.1);color:var(--green);border:1px solid rgba(52,211,153,0.2)">≤800</span>
+          </div>
+          <div class="perf-level" data-level="ultra" onclick="selectPerf(this)">
+            <div class="perf-radio"></div>
+            <div class="perf-info">
+              <div class="perf-name">Ultra</div>
+              <div class="perf-desc">Up to 2000 edges</div>
+            </div>
+            <span class="perf-chip" style="background:rgba(251,191,36,0.1);color:var(--amber);border:1px solid rgba(251,191,36,0.2)">≤2000</span>
+          </div>
+          <div class="perf-level" data-level="extreme" onclick="selectPerf(this)">
+            <div class="perf-radio"></div>
+            <div class="perf-info">
+              <div class="perf-name">Extreme</div>
+              <div class="perf-desc">Unlimited (may be slow)</div>
+            </div>
+            <span class="perf-chip" style="background:rgba(248,113,113,0.1);color:var(--red);border:1px solid rgba(248,113,113,0.2)">∞</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- History -->
+    <div class="sidebar-section" style="display:flex;flex-direction:column;flex:1;min-height:0">
+      <div class="sidebar-header">
+        <span class="sidebar-title">History</span>
+        <span class="sidebar-count" id="historyCount">0</span>
+      </div>
+      <div class="history-list" id="historyList">
+        <div class="history-empty" id="historyEmpty">
+          No conversions yet.<br>Import an XML file to begin.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Canvas -->
+  <div class="canvas-area">
+    <!-- Toolbar -->
+    <div class="canvas-toolbar">
+      <div class="toolbar-group">
+        <button class="btn btn-ghost btn-sm" onclick="zoomOut()" title="Zoom Out">−</button>
+        <div class="zoom-display" id="zoomDisplay">100%</div>
+        <button class="btn btn-ghost btn-sm" onclick="zoomIn()" title="Zoom In">+</button>
+      </div>
+      <div class="toolbar-sep"></div>
+      <div class="toolbar-group">
+        <button class="btn btn-ghost btn-sm" onclick="resetZoom()">Reset</button>
+        <button class="btn btn-ghost btn-sm" onclick="fitView()">Fit</button>
+      </div>
+      <div class="toolbar-sep"></div>
+      <div class="toolbar-group">
+        <span style="font-family:var(--mono);font-size:10px;color:var(--text3)">Direction:</span>
+        <button class="direction-btn active" id="dir-TD" onclick="setDirection('TD')">↓ TB</button>
+        <button class="direction-btn" id="dir-LR" onclick="setDirection('LR')">→ LR</button>
+        <button class="direction-btn" id="dir-RL" onclick="setDirection('RL')">← RL</button>
+        <button class="direction-btn" id="dir-BT" onclick="setDirection('BT')">↑ BT</button>
+      </div>
+      <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+        <span id="nodeEdgeCount" style="font-family:var(--mono);font-size:10px;color:var(--text3)"></span>
+        <label style="display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10px;color:var(--text2);cursor:pointer">
+          <input type="checkbox" id="autoFitToggle" checked style="accent-color:var(--accent)">Auto-fit
+        </label>
+      </div>
+    </div>
+
+    <!-- Graph viewer -->
+    <div id="viewer">
+      <div id="graph" class="mermaid"></div>
+      <div class="empty-state" id="emptyState">
+        <div class="empty-icon-wrap">🗺</div>
+        <div class="empty-title">No diagram loaded</div>
+        <div class="empty-sub">Upload an XML flow file on the left panel and click Convert to visualize.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Metrics panel -->
+  <div class="metrics-panel" id="metricsPanel">
+
+    <div class="panel-section">
+      <div class="panel-section-title">Graph Metrics</div>
+      <div class="metric-grid">
+        <div class="metric-card accent-blue">
+          <div class="metric-label">Total Nodes</div>
+          <div class="metric-val" id="m-nodes">—</div>
+          <div class="metric-sub">vertices</div>
+        </div>
+        <div class="metric-card accent-green">
+          <div class="metric-label">Total Edges</div>
+          <div class="metric-val" id="m-edges">—</div>
+          <div class="metric-sub">connections</div>
+        </div>
+        <div class="metric-card accent-amber">
+          <div class="metric-label">Orphan Nodes</div>
+          <div class="metric-val" id="m-orphans">—</div>
+          <div class="metric-sub">unconnected</div>
+        </div>
+        <div class="metric-card accent-purple">
+          <div class="metric-label">Avg Degree</div>
+          <div class="metric-val" id="m-degree">—</div>
+          <div class="metric-sub">edges/node</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-section-title">Performance Metrics</div>
+
+      <div class="perf-meter">
+        <div class="perf-meter-header">
+          <span class="perf-meter-label">Parse Time</span>
+          <span class="perf-meter-val" id="p-parse" style="color:var(--green)">—</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="p-parse-bar" style="width:0%;background:var(--green)"></div>
+        </div>
+      </div>
+
+      <div class="perf-meter">
+        <div class="perf-meter-header">
+          <span class="perf-meter-label">Render Time</span>
+          <span class="perf-meter-val" id="p-render" style="color:var(--accent)">—</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="p-render-bar" style="width:0%;background:var(--accent)"></div>
+        </div>
+      </div>
+
+      <div class="perf-meter">
+        <div class="perf-meter-header">
+          <span class="perf-meter-label">Graph Complexity</span>
+          <span class="perf-meter-val" id="p-complexity" style="color:var(--amber)">—</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="p-complexity-bar" style="width:0%;background:var(--amber)"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-section-title">File Info</div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-family:var(--mono);font-size:10px;color:var(--text3)">Filename</span>
+          <span style="font-family:var(--mono);font-size:10px;color:var(--text2);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="fi-name">—</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-family:var(--mono);font-size:10px;color:var(--text3)">File Size</span>
+          <span style="font-family:var(--mono);font-size:10px;color:var(--text2)" id="fi-size">—</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-family:var(--mono);font-size:10px;color:var(--text3)">Level</span>
+          <span style="font-family:var(--mono);font-size:10px;color:var(--accent)" id="fi-level">Balanced</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-family:var(--mono);font-size:10px;color:var(--text3)">Direction</span>
+          <span style="font-family:var(--mono);font-size:10px;color:var(--text2)" id="fi-dir">Top → Bottom</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="console-wrap">
+      <div class="panel-section-title">Console</div>
+      <div class="console-output" id="console">
+        <div class="log-line"><span class="log-time">00:00:00</span><span class="log-msg info">FlowMind Pro initialized</span></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ══════════════════════════════════════════════════════
+   STATE
+══════════════════════════════════════════════════════ */
+let zoom = 1;
+let lastSVG = null;
+let lastMermaid = '';
+let currentFile = null;
+let currentFileContent = null;
+let perfLevel = 'balanced';
+let direction = 'TD';
+let panelOpen = true;
+let history = [];
+let activeHistoryId = null;
+
+const PERF_LIMITS = {
+  balanced:    400,
+  performance: 800,
+  ultra:       2000,
+  extreme:     Infinity
+};
+
+const DIR_LABELS = {
+  TD: 'Top → Bottom',
+  LR: 'Left → Right',
+  RL: 'Right → Left',
+  BT: 'Bottom → Top'
+};
+
+/* ══════════════════════════════════════════════════════
+   MERMAID INIT
+══════════════════════════════════════════════════════ */
+mermaid.initialize({
+  startOnLoad: false,
+  maxEdges: 9999,
+  flowchart: { useMaxWidth: false, htmlLabels: true },
+  theme: 'dark',
+  themeVariables: {
+    primaryColor: '#0c1524',
+    primaryTextColor: '#e2e8f0',
+    primaryBorderColor: '#1a3050',
+    lineColor: '#38bdf8',
+    secondaryColor: '#111e31',
+    tertiaryColor: '#0c1524',
+    background: '#04070f',
+    mainBkg: '#0c1524',
+    nodeBorder: '#1a3050',
+    clusterBkg: '#070d1a',
+    titleColor: '#e2e8f0',
+    edgeLabelBackground: '#0c1524',
+    attributeBackgroundColorEven: '#0c1524',
+  }
+});
+
+/* ══════════════════════════════════════════════════════
+   CONSOLE LOG
+══════════════════════════════════════════════════════ */
+function log(msg, type = 'default') {
+  const el = document.getElementById('console');
+  const now = new Date();
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map(n => String(n).padStart(2, '0')).join(':');
+  const line = document.createElement('div');
+  line.className = 'log-line';
+  line.innerHTML = `<span class="log-time">${time}</span><span class="log-msg ${type}">${msg}</span>`;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
+
+/* ══════════════════════════════════════════════════════
+   STATUS
+══════════════════════════════════════════════════════ */
+function setStatus(state, txt) {
+  const pill = document.getElementById('top-status');
+  const span = document.getElementById('status-txt');
+  pill.className = 'status-pill ' + state;
+  span.textContent = txt;
+}
+
+/* ══════════════════════════════════════════════════════
+   TOAST
+══════════════════════════════════════════════════════ */
+function toast(msg, type = 'info') {
+  const icons = { success: '✓', error: '✕', info: 'ℹ' };
+  const container = document.getElementById('toast-container');
+  const t = document.createElement('div');
+  t.className = `toast ${type}`;
+  t.innerHTML = `<span style="font-size:14px">${icons[type]}</span><span style="font-size:12px">${msg}</span>`;
+  container.appendChild(t);
+  setTimeout(() => {
+    t.style.animation = 'toast-out 0.3s forwards';
+    setTimeout(() => t.remove(), 300);
+  }, 3000);
+}
+
+/* ══════════════════════════════════════════════════════
+   LOADER
+══════════════════════════════════════════════════════ */
+function showLoader(msg = 'Processing…') {
+  document.getElementById('loader-msg').textContent = msg;
+  document.getElementById('loader').classList.add('visible');
+}
+
+function hideLoader() {
+  document.getElementById('loader').classList.remove('visible');
+}
+
+/* ══════════════════════════════════════════════════════
+   ZOOM
+══════════════════════════════════════════════════════ */
+function applyZoom() {
+  document.getElementById('graph').style.transform = `scale(${zoom})`;
+  document.getElementById('zoomDisplay').textContent = Math.round(zoom * 100) + '%';
+}
+
+function zoomIn()  { zoom = Math.min(zoom + 0.15, 5);    applyZoom(); }
+function zoomOut() { zoom = Math.max(zoom - 0.15, 0.1);  applyZoom(); }
+function resetZoom(){ zoom = 1;                           applyZoom(); }
+
+function fitView() {
+  if (!lastSVG) return;
+  const viewer = document.getElementById('viewer');
+  const svg = lastSVG;
+  const svgW = svg.getBoundingClientRect().width / zoom;
+  const svgH = svg.getBoundingClientRect().height / zoom;
+  const vW = viewer.clientWidth  - 80;
+  const vH = viewer.clientHeight - 80;
+  if (!svgW || !svgH) return;
+  zoom = Math.min(vW / svgW, vH / svgH) * 0.92;
+  applyZoom();
+  log('Fit view applied');
+}
+
+/* Mouse wheel zoom */
+document.getElementById('viewer').addEventListener('wheel', (e) => {
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    zoom = e.deltaY < 0
+      ? Math.min(zoom + 0.1, 5)
+      : Math.max(zoom - 0.1, 0.1);
+    applyZoom();
+  }
+}, { passive: false });
+
+/* ══════════════════════════════════════════════════════
+   PERFORMANCE LEVEL
+══════════════════════════════════════════════════════ */
+function selectPerf(el) {
+  document.querySelectorAll('.perf-level').forEach(l => l.classList.remove('active'));
+  el.classList.add('active');
+  perfLevel = el.dataset.level;
+  document.getElementById('fi-level').textContent = el.querySelector('.perf-name').textContent;
+  log(`Performance level: ${el.querySelector('.perf-name').textContent}`, 'info');
+}
+
+/* ══════════════════════════════════════════════════════
+   DIRECTION
+══════════════════════════════════════════════════════ */
+function setDirection(dir) {
+  direction = dir;
+  document.querySelectorAll('.direction-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('dir-' + dir).classList.add('active');
+  document.getElementById('fi-dir').textContent = DIR_LABELS[dir];
+  log(`Direction set to ${dir}`, 'info');
+  if (lastMermaid) {
+    const updated = lastMermaid.replace(/^graph (TD|LR|RL|BT)/, `graph ${dir}`);
+    renderMermaid(updated);
+  }
+}
+
+/* ══════════════════════════════════════════════════════
+   FILE HANDLING
+══════════════════════════════════════════════════════ */
+function handleFileSelect(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  currentFile = file;
+  document.getElementById('convertBtn').disabled = false;
+  document.getElementById('reloadBtn').disabled = false;
+  document.getElementById('fi-name').textContent = file.name;
+  document.getElementById('fi-size').textContent = formatBytes(file.size);
+  log(`File loaded: ${file.name} (${formatBytes(file.size)})`, 'info');
+  setStatus('ready', 'File ready');
+  toast(`Loaded: ${file.name}`, 'success');
+}
+
+/* Drag & drop on upload zone */
+const uploadZone = document.getElementById('uploadZone');
+uploadZone.addEventListener('dragover', e => { e.preventDefault(); uploadZone.classList.add('drag-over'); });
+uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('drag-over'));
+uploadZone.addEventListener('drop', e => {
+  e.preventDefault();
+  uploadZone.classList.remove('drag-over');
+  const file = e.dataTransfer.files[0];
+  if (file && file.name.endsWith('.xml')) {
+    currentFile = file;
+    document.getElementById('convertBtn').disabled = false;
+    document.getElementById('reloadBtn').disabled = false;
+    document.getElementById('fi-name').textContent = file.name;
+    document.getElementById('fi-size').textContent = formatBytes(file.size);
+    log(`Dropped: ${file.name}`, 'info');
+    setStatus('ready', 'File ready');
+    toast(`Loaded: ${file.name}`, 'success');
+  } else {
+    toast('Please drop an XML file', 'error');
+  }
+});
+
+function reloadLast() {
+  if (currentFile) processFile();
+}
+
+async function processFile() {
+  if (!currentFile) return toast('Please upload an XML file first', 'error');
+  setStatus('busy', 'Processing…');
+  showLoader('Parsing XML structure…');
+  log(`Processing: ${currentFile.name}`, 'info');
+
+  try {
+    const text = await readFileAsText(currentFile);
+    currentFileContent = text;
+
+    setTimeout(() => {
+      document.getElementById('loader-msg').textContent = 'Generating diagram code…';
+    }, 400);
+
+    const t0 = performance.now();
+    const { code, stats } = convert(text);
+    const parseTime = performance.now() - t0;
+
+    if (!code) throw new Error('No valid nodes/edges found');
+
+    lastMermaid = code;
+
+    setTimeout(() => {
+      document.getElementById('loader-msg').textContent = 'Rendering graph…';
+    }, 700);
+
+    const t1 = performance.now();
+    await renderMermaid(code);
+    const renderTime = performance.now() - t1;
+
+    // Save to history
+    const entry = {
+      id: Date.now(),
+      name: currentFile.name.replace(/\.xml$/i, ''),
+      file: currentFile.name,
+      stats,
+      parseTime: Math.round(parseTime),
+      renderTime: Math.round(renderTime),
+      timestamp: new Date(),
+      code,
+      level: perfLevel,
+      direction
+    };
+    addHistory(entry);
+
+    // Update metrics
+    updateMetrics(stats, parseTime, renderTime);
+
+    setStatus('ready', 'Ready');
+    log(`✓ Done — ${stats.nodes} nodes, ${stats.edges} edges in ${Math.round(parseTime + renderTime)}ms`, 'default');
+    toast(`Rendered ${stats.edges} edges in ${Math.round(renderTime)}ms`, 'success');
+
+    if (document.getElementById('autoFitToggle').checked) {
+      setTimeout(() => fitView(), 200);
+    }
+
+  } catch(err) {
+    setStatus('error', 'Error');
+    log(`✗ Error: ${err.message}`, 'error');
+    toast(err.message, 'error');
+  } finally {
+    hideLoader();
+  }
+}
+
+function readFileAsText(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = e => resolve(e.target.result);
+    r.onerror = () => reject(new Error('File read failed'));
+    r.readAsText(file);
+  });
+}
+
+/* ══════════════════════════════════════════════════════
+   CONVERT XML → MERMAID
+══════════════════════════════════════════════════════ */
+function clean(t) {
+  if (!t) return 'NA';
+  return t.replace(/["<>&']/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c] || c))
+          .replace(/[^\w\s&;#-]/g, ' ')
+          .trim()
+          .substring(0, 35) || 'NA';
+}
+
+function cleanId(t) {
+  if (!t) return 'NA';
+  return 'N' + String(t).replace(/[^a-zA-Z0-9_]/g, '_');
+}
+
+function getLabel(c) {
+  let v = c.getAttribute('value');
+  if (!v) {
+    const recs = c.getElementsByTagName('rec');
+    for (let r of recs) {
+      const idEl = r.getElementsByTagName('id')[0];
+      if (idEl?.textContent?.trim() === 'value') {
+        const valEl = r.getElementsByTagName('value')[0];
+        if (valEl) { v = valEl.textContent; break; }
+      }
+    }
+  }
+  return clean(v);
+}
+
+function convert(xml) {
+  const doc = new DOMParser().parseFromString(xml, 'text/xml');
+  const parseErr = doc.querySelector('parsererror');
+  if (parseErr) throw new Error('Invalid XML: ' + parseErr.textContent.substring(0, 80));
+
+  const cells = doc.getElementsByTagName('mxCell');
+  const limit = PERF_LIMITS[perfLevel];
+
+  let nodes = {};
+  let edges = [];
+  let totalEdgesInFile = 0;
+
+  // Collect vertices
+  for (let c of cells) {
+    if (c.getAttribute('vertex') === '1') {
+      const rawId = c.getAttribute('id');
+      const id = cleanId(rawId);
+      const label = clean(c.getAttribute('value')) || 'Node';
+      if (label !== 'NA' && label.trim()) {
+        nodes[id] = label;
+      }
+    }
+  }
+
+  // Collect edges
+  for (let c of cells) {
+    if (c.getAttribute('edge') === '1') {
+      totalEdgesInFile++;
+      if (edges.length >= limit) continue;
+
+      const label = getLabel(c);
+      const s = cleanId(c.getAttribute('source'));
+      const t = cleanId(c.getAttribute('target'));
+
+      if (!nodes[s] || !nodes[t]) continue;
+
+      edges.push({ s, t, label });
+    }
+  }
+
+  const truncated = edges.length < totalEdgesInFile;
+  if (truncated) {
+    log(`⚠ Truncated to ${edges.length}/${totalEdgesInFile} edges (${perfLevel} mode)`, 'warn');
+  }
+
+  // Compute orphans
+  const connected = new Set();
+  edges.forEach(e => { connected.add(e.s); connected.add(e.t); });
+  const orphans = Object.keys(nodes).filter(id => !connected.has(id)).length;
+
+  // Build mermaid
+  let m = `graph ${direction}\n`;
+
+  // Only include nodes that appear in edges (for performance)
+  const usedNodes = new Set();
+  edges.forEach(e => { usedNodes.add(e.s); usedNodes.add(e.t); });
+
+  // Always include connected nodes
+  for (let id of usedNodes) {
+    if (nodes[id]) {
+      m += `  ${id}["${nodes[id]}"]\n`;
+    }
+  }
+
+  // Include orphans up to a limit
+  let orphanCount = 0;
+  for (let id in nodes) {
+    if (!usedNodes.has(id) && orphanCount < 50) {
+      m += `  ${id}["${nodes[id]}"]\n`;
+      orphanCount++;
+    }
+  }
+
+  for (let e of edges) {
+    const lbl = e.label && e.label !== 'NA' ? `|"${e.label}"|` : '';
+    m += `  ${e.s} -->${lbl} ${e.t}\n`;
+  }
+
+  log(`Nodes: ${Object.keys(nodes).length}, Edges: ${edges.length}, Orphans: ${orphans}`);
+
+  return {
+    code: m,
+    stats: {
+      nodes: Object.keys(nodes).length,
+      edges: edges.length,
+      orphans,
+      totalEdges: totalEdgesInFile,
+      truncated,
+      degree: edges.length > 0 ? (edges.length * 2 / Math.max(Object.keys(nodes).length, 1)).toFixed(1) : '0'
+    }
+  };
+}
+
+/* ══════════════════════════════════════════════════════
+   RENDER MERMAID
+══════════════════════════════════════════════════════ */
+async function renderMermaid(code) {
+  const el = document.getElementById('graph');
+  document.getElementById('emptyState').style.display = 'none';
+
+  try {
+    el.removeAttribute('data-processed');
+    el.className = 'mermaid';
+    el.textContent = code;
+
+    await mermaid.run({ nodes: [el] });
+
+    await new Promise(r => setTimeout(r, 300));
+    lastSVG = document.querySelector('#graph svg');
+    if (lastSVG) {
+      lastSVG.style.maxWidth = 'none';
+      lastSVG.style.height = 'auto';
+    }
+
+    const count = countRendered();
+    document.getElementById('nodeEdgeCount').textContent = count;
+
+  } catch(err) {
+    log('Mermaid render error: ' + err.message, 'error');
+    throw new Error('Render failed: ' + err.message);
+  }
+}
+
+function countRendered() {
+  const nodes = document.querySelectorAll('#graph .node').length;
+  const edges = document.querySelectorAll('#graph .edgePath').length;
+  return `${nodes}N · ${edges}E`;
+}
+
+/* ══════════════════════════════════════════════════════
+   METRICS UPDATE
+══════════════════════════════════════════════════════ */
+function updateMetrics(stats, parseTime, renderTime) {
+  document.getElementById('m-nodes').textContent = stats.nodes;
+  document.getElementById('m-edges').textContent = stats.edges;
+  document.getElementById('m-orphans').textContent = stats.orphans;
+  document.getElementById('m-degree').textContent = stats.degree;
+
+  const parseBar = Math.min((parseTime / 500) * 100, 100);
+  const renderBar = Math.min((renderTime / 2000) * 100, 100);
+  const complexityScore = Math.min((stats.edges / 400) * 100, 100);
+
+  document.getElementById('p-parse').textContent = Math.round(parseTime) + 'ms';
+  document.getElementById('p-parse-bar').style.width = parseBar + '%';
+
+  document.getElementById('p-render').textContent = Math.round(renderTime) + 'ms';
+  document.getElementById('p-render-bar').style.width = renderBar + '%';
+
+  document.getElementById('p-complexity').textContent = Math.round(complexityScore) + '%';
+  document.getElementById('p-complexity-bar').style.width = complexityScore + '%';
+
+  // Color code render bar
+  const rbar = document.getElementById('p-render-bar');
+  if (renderTime < 500) rbar.style.background = 'var(--green)';
+  else if (renderTime < 1500) rbar.style.background = 'var(--amber)';
+  else rbar.style.background = 'var(--red)';
+}
+
+/* ══════════════════════════════════════════════════════
+   HISTORY
+══════════════════════════════════════════════════════ */
+function addHistory(entry) {
+  // Remove duplicate filenames if > 20 entries
+  history = history.filter(h => h.name !== entry.name);
+  history.unshift(entry);
+  if (history.length > 50) history = history.slice(0, 50);
+  activeHistoryId = entry.id;
+  renderHistory();
+  saveHistoryToStorage();
+}
+
+function renderHistory() {
+  const list = document.getElementById('historyList');
+  const empty = document.getElementById('historyEmpty');
+  document.getElementById('historyCount').textContent = history.length;
+
+  if (history.length === 0) {
+    list.innerHTML = '';
+    if (!list.contains(empty)) {
+      empty.style.display = 'block';
+      list.appendChild(empty);
+    }
+    return;
+  }
+
+  empty.style.display = 'none';
+  list.innerHTML = '';
+
+  history.forEach(entry => {
+    const div = document.createElement('div');
+    div.className = 'history-item' + (entry.id === activeHistoryId ? ' active' : '');
+    div.dataset.id = entry.id;
+
+    const levelColors = {
+      balanced: 'var(--accent)', performance: 'var(--green)',
+      ultra: 'var(--amber)', extreme: 'var(--red)'
+    };
+
+    const ago = timeAgo(entry.timestamp);
+
+    div.innerHTML = `
+      <div class="history-thumb">🗺</div>
+      <div class="history-meta">
+        <div class="history-name">${entry.name}</div>
+        <div class="history-stats">${entry.stats.nodes}N · ${entry.stats.edges}E · <span style="color:${levelColors[entry.level]}">${entry.level}</span></div>
+        <div class="history-time">${ago} · ${entry.parseTime + entry.renderTime}ms</div>
+      </div>
+      <button class="history-del" onclick="deleteHistory(event, ${entry.id})">✕</button>
+    `;
+
+    div.addEventListener('click', (e) => {
+      if (e.target.classList.contains('history-del')) return;
+      loadFromHistory(entry);
+    });
+
+    list.appendChild(div);
+  });
+}
+
+function loadFromHistory(entry) {
+  activeHistoryId = entry.id;
+  renderHistory();
+  lastMermaid = entry.code;
+  direction = entry.direction;
+
+  document.querySelectorAll('.direction-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('dir-' + direction).classList.add('active');
+  document.getElementById('fi-dir').textContent = DIR_LABELS[direction];
+
+  renderMermaid(entry.code).then(() => {
+    updateMetrics(entry.stats, entry.parseTime, entry.renderTime);
+    document.getElementById('fi-name').textContent = entry.file;
+    document.getElementById('fi-level').textContent = entry.level;
+    log(`Loaded from history: ${entry.name}`, 'info');
+    if (document.getElementById('autoFitToggle').checked) {
+      setTimeout(() => fitView(), 200);
+    }
+  });
+}
+
+function deleteHistory(e, id) {
+  e.stopPropagation();
+  history = history.filter(h => h.id !== id);
+  if (activeHistoryId === id) activeHistoryId = null;
+  renderHistory();
+  saveHistoryToStorage();
+  toast('Entry removed', 'info');
+}
+
+function clearHistory() {
+  if (history.length === 0) return toast('History is already empty', 'info');
+  history = [];
+  activeHistoryId = null;
+  renderHistory();
+  saveHistoryToStorage();
+  toast('History cleared', 'success');
+}
+
+/* ══════════════════════════════════════════════════════
+   LOCAL STORAGE PERSISTENCE
+══════════════════════════════════════════════════════ */
+function saveHistoryToStorage() {
+  try {
+    const toSave = history.map(h => ({ ...h, timestamp: h.timestamp.toISOString() }));
+    localStorage.setItem('flowmind_history', JSON.stringify(toSave.slice(0, 20)));
+  } catch(e) { /* storage full */ }
+}
+
+function loadHistoryFromStorage() {
+  try {
+    const raw = localStorage.getItem('flowmind_history');
+    if (!raw) return;
+    history = JSON.parse(raw).map(h => ({ ...h, timestamp: new Date(h.timestamp) }));
+    renderHistory();
+    log(`Restored ${history.length} history entries`, 'info');
+  } catch(e) {
+    history = [];
+  }
+}
+
+/* ══════════════════════════════════════════════════════
+   EXPORT
+══════════════════════════════════════════════════════ */
+function toggleExport(e) {
+  e.stopPropagation();
+  document.getElementById('export-dropdown').classList.toggle('open');
+}
+
+document.addEventListener('click', () => {
+  document.getElementById('export-dropdown').classList.remove('open');
+});
+
+function exportSVG() {
+  if (!lastSVG) return toast('No diagram to export', 'error');
+  const s = new XMLSerializer().serializeToString(lastSVG);
+  const blob = new Blob([s], { type: 'image/svg+xml' });
+  downloadBlob(blob, 'flowmind-diagram.svg');
+  toast('SVG exported', 'success');
+}
+
+function exportMermaid() {
+  if (!lastMermaid) return toast('No diagram to export', 'error');
+  const blob = new Blob([lastMermaid], { type: 'text/plain' });
+  downloadBlob(blob, 'flowmind-diagram.mmd');
+  toast('Mermaid code exported', 'success');
+}
+
+function exportPNG() {
+  if (!lastSVG) return toast('No diagram to export', 'error');
+  const svg = lastSVG.cloneNode(true);
+  const s = new XMLSerializer().serializeToString(svg);
+  const img = new Image();
+  const url = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(s)));
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = img.width || 1200; c.height = img.height || 800;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#04070f';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0);
+    c.toBlob(blob => {
+      downloadBlob(blob, 'flowmind-diagram.png');
+      toast('PNG exported', 'success');
+    });
+  };
+  img.src = url;
+}
+
+function downloadBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/* ══════════════════════════════════════════════════════
+   PANEL TOGGLE
+══════════════════════════════════════════════════════ */
+function togglePanel() {
+  const panel = document.getElementById('metricsPanel');
+  panelOpen = !panelOpen;
+  panel.classList.toggle('collapsed', !panelOpen);
+}
+
+/* ══════════════════════════════════════════════════════
+   UTILS
+══════════════════════════════════════════════════════ */
+function formatBytes(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function timeAgo(date) {
+  const secs = Math.floor((Date.now() - date) / 1000);
+  if (secs < 60) return 'just now';
+  if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
+  if (secs < 86400) return Math.floor(secs / 3600) + 'h ago';
+  return Math.floor(secs / 86400) + 'd ago';
+}
+
+/* ══════════════════════════════════════════════════════
+   KEYBOARD SHORTCUTS
+══════════════════════════════════════════════════════ */
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey) {
+    if (e.key === '=' || e.key === '+') { e.preventDefault(); zoomIn(); }
+    if (e.key === '-')                  { e.preventDefault(); zoomOut(); }
+    if (e.key === '0')                  { e.preventDefault(); resetZoom(); }
+    if (e.key === 'f')                  { e.preventDefault(); fitView(); }
+    if (e.key === 'Enter')              { e.preventDefault(); processFile(); }
+  }
+});
+
+/* ══════════════════════════════════════════════════════
+   INIT
+══════════════════════════════════════════════════════ */
+loadHistoryFromStorage();
+
+log('Keyboard shortcuts: Ctrl+Enter=Convert, Ctrl+F=Fit, Ctrl+±=Zoom', 'info');
+</script>
+</body>
+</html>
